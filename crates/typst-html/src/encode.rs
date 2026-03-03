@@ -342,6 +342,7 @@ fn write_frame(w: &mut Writer, frame: &HtmlFrame) {
         &frame.inner,
         frame.text_size,
         frame.id.as_deref(),
+        frame.label.as_ref().map(|l| l.resolve()).as_deref(),
         &frame.link_points,
         w.introspector,
     );

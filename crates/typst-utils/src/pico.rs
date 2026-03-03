@@ -260,6 +260,7 @@ mod exceptions {
         "autocapitalize",
         "cjk-latin-spacing",
         "contenteditable",
+        "data-typst-label",
         "discretionary-ligatures",
         "fetchpriority",
         "formnovalidate",

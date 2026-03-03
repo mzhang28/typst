@@ -52,6 +52,7 @@ pub fn svg_html_frame(
     frame: &Frame,
     text_size: Abs,
     id: Option<&str>,
+    label: Option<&str>,
     link_points: &[(Point, EcoString)],
     introspector: &Introspector,
 ) -> String {
@@ -67,6 +68,9 @@ pub fn svg_html_frame(
             xml.write_attribute("id", id);
         }
         xml.write_attribute("class", "typst-frame");
+        if let Some(label) = label {
+            xml.write_attribute("data-typst-label", label);
+        }
         xml.write_attribute_fmt(
             "style",
             format_args!(

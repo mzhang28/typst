@@ -1,8 +1,8 @@
 use ecow::{EcoString, EcoVec, eco_vec};
 use typst_library::diag::{SourceResult, warning};
 use typst_library::engine::Engine;
-use typst_library::foundations::{Content, Packed, StyleChain, Target, TargetElem};
-use typst_library::introspection::{SplitLocator, TagElem};
+use typst_library::foundations::{Content, Label, Packed, StyleChain, Target, TargetElem};
+use typst_library::introspection::{SplitLocator, Tag, TagElem};
 use typst_library::layout::{Abs, Axes, HElem, Region, Size};
 use typst_library::routines::Pair;
 use typst_library::text::{
@@ -70,6 +70,7 @@ pub fn convert_to_nodes<'a>(
         whitespace,
         output: EcoVec::new(),
         trailing: None,
+        labels: Vec::new(),
     };
 
     for (child, styles) in children {
@@ -91,6 +92,17 @@ fn handle(
     styles: StyleChain,
 ) -> SourceResult<()> {
     if let Some(elem) = child.to_packed::<TagElem>() {
+        match &elem.tag {
+            Tag::Start(content, _) => {
+                converter.labels.push(content.label().map(|label| LabelEntry {
+                    label,
+                    consumed: false,
+                }));
+            }
+            Tag::End(..) => {
+                converter.labels.pop();
+            }
+        }
         converter.push(elem.tag.clone());
     } else if let Some(elem) = child.to_packed::<HtmlElem>() {
         handle_html_elem(converter, elem, styles)?;
@@ -135,7 +147,11 @@ fn handle(
             styles.chain(&style),
             Region::new(Size::splat(Abs::inf()), Axes::splat(false)),
         )?;
-        converter.push(HtmlFrame::new(frame, styles, elem.span()));
+        let mut frame = HtmlFrame::new(frame, styles, elem.span());
+        if let Some(label) = converter.find_label().or(elem.label()) {
+            frame.label = Some(label);
+        }
+        converter.push(frame);
     } else {
         converter.engine.sink.warn(warning!(
             child.span(),
@@ -207,6 +223,10 @@ fn handle_html_elem(
     let mut attrs = elem.attrs.get_cloned(styles);
     if let Some(role) = role {
         attrs.push(attr::role, role);
+    }
+
+    if let Some(label) = converter.find_label().or(elem.label()) {
+        attrs.push(attr::data_typst_label, label.resolve().as_str());
     }
 
     converter.push(HtmlElement {
@@ -315,6 +335,13 @@ struct Converter<'a, 'y, 'z> {
     whitespace: Whitespace,
     output: EcoVec<HtmlNode>,
     trailing: Option<TrailingWhitespace>,
+    labels: Vec<Option<LabelEntry>>,
+}
+
+/// Keeps track of a label in the output.
+struct LabelEntry {
+    label: Label,
+    consumed: bool,
 }
 
 /// Keeps track of a trailing whitespace in the output.
@@ -330,6 +357,19 @@ impl Converter<'_, '_, '_> {
     fn finish(mut self) -> EcoVec<HtmlNode> {
         self.flush_whitespace();
         self.output
+    }
+
+    /// Tries to find an unconsumed label in the stack.
+    fn find_label(&mut self) -> Option<Label> {
+        for entry in self.labels.iter_mut().rev() {
+            if let Some(entry) = entry {
+                if !entry.consumed {
+                    entry.consumed = true;
+                    return Some(entry.label);
+                }
+            }
+        }
+        None
     }
 
     /// Pushes a node, taking care to protect consecutive whitespace.

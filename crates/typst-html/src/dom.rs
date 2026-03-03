@@ -2,7 +2,7 @@ use std::fmt::{self, Debug, Display, Formatter};
 
 use ecow::{EcoString, EcoVec};
 use typst_library::diag::{HintedStrResult, StrResult, bail};
-use typst_library::foundations::{Dict, Repr, Str, StyleChain, cast};
+use typst_library::foundations::{Dict, Label, Repr, Str, StyleChain, cast};
 use typst_library::introspection::{Introspector, Location, Tag};
 use typst_library::layout::{Abs, Frame, Point};
 use typst_library::model::DocumentInfo;
@@ -384,6 +384,8 @@ pub struct HtmlFrame {
     pub link_points: EcoVec<(Point, EcoString)>,
     /// The span from which the frame originated.
     pub span: Span,
+    /// An optional label to attach to the SVG.
+    pub label: Option<Label>,
 }
 
 impl HtmlFrame {
@@ -395,6 +397,7 @@ impl HtmlFrame {
             id: None,
             link_points: EcoVec::new(),
             span,
+            label: None,
         }
     }
 }
