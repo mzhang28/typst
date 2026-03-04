@@ -7,7 +7,7 @@ mod text;
 
 pub use image::{convert_image_scaling, convert_image_to_base64_url, pdf_to_svg};
 use rustc_hash::FxHashMap;
-use typst_library::introspection::Introspector;
+use typst_library::introspection::{Introspector, Tag};
 use typst_library::model::Destination;
 
 use std::fmt::{self, Display, Formatter, Write};
@@ -163,6 +163,8 @@ struct SVGRenderer<'a> {
     tilings: Deduplicator<Tiling>,
     /// These are the gradients that compose a conic gradient.
     conic_subgradients: Deduplicator<SVGSubGradient>,
+    /// Whether we have started a group for a tag.
+    tag_stack: Vec<bool>,
 }
 
 /// Contextual information for rendering.
@@ -224,6 +226,7 @@ impl<'a> SVGRenderer<'a> {
             conic_subgradients: Deduplicator::new('s'),
             tiling_refs: Deduplicator::new('p'),
             tilings: Deduplicator::new('t'),
+            tag_stack: Vec::new(),
         }
     }
 
@@ -280,6 +283,7 @@ impl<'a> SVGRenderer<'a> {
     fn render_frame(&mut self, state: &State, frame: &Frame) {
         self.xml.start_element("g");
 
+        let tag_stack_start = self.tag_stack.len();
         for (pos, item) in frame.items() {
             let state = state.pre_translate(*pos);
             match item {
@@ -290,8 +294,31 @@ impl<'a> SVGRenderer<'a> {
                     self.render_image(&state, image, size)
                 }
                 FrameItem::Link(dest, size) => self.render_link(&state, dest, *size),
-                FrameItem::Tag(_) => {}
+                FrameItem::Tag(tag) => match tag {
+                    Tag::Start(content, _) => {
+                        self.xml.start_element("g");
+                        self.xml.write_attribute("class", "typst-tag");
+                        if let Some(label) = content.label() {
+                            self.xml.write_attribute(
+                                "data-typst-label",
+                                &label.resolve(),
+                            );
+                        }
+                        self.tag_stack.push(true);
+                    }
+                    Tag::End(..) => {
+                        if self.tag_stack.pop().unwrap_or_default() {
+                            self.xml.end_element();
+                        }
+                    }
+                },
             };
+        }
+
+        while self.tag_stack.len() > tag_stack_start {
+            if self.tag_stack.pop().unwrap_or_default() {
+                self.xml.end_element();
+            }
         }
 
         self.xml.end_element();
@@ -317,8 +344,7 @@ impl<'a> SVGRenderer<'a> {
         };
 
         if let Some(label) = group.label {
-            self.xml.write_attribute("data-typst-label", &label.resolve());
-        }
+            self.xml.write_attribute("data-typst-label", &label.resolve());        }
 
         if let Some(clip_curve) = &group.clip {
             let offset = Point::new(state.transform.tx, state.transform.ty);

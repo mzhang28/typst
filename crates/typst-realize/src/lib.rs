@@ -295,7 +295,7 @@ fn visit_kind_rules<'a>(
         // #let my = $pi$
         // $ my r^2 $
         // ```
-        if let Some(elem) = content.to_packed::<EquationElem>() {
+        if let Some(elem) = content.to_packed::<EquationElem>() && elem.label().is_none() {
             visit(s, &elem.body, styles)?;
             return Ok(true);
         }
