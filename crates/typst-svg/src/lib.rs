@@ -23,6 +23,7 @@ use typst_library::layout::{
     Abs, Frame, FrameItem, FrameKind, GroupItem, Point, Ratio, Sides, Size, Transform,
 };
 use typst_library::model::{Destination, Document, FieldWidget, LateLinkResolver};
+use typst_library::text::Font;
 use typst_library::visualize::{Geometry, Gradient, Tiling};
 use xmlwriter::XmlWriter;
 
@@ -236,6 +237,8 @@ struct SVGRenderer<'a> {
     /// different transforms. Therefore this allows us to reuse the same gradient
     /// multiple times.
     tiling_refs: Deduplicator<TilingRef>,
+    /// Fonts embedded via `@font-face` for text rendered as native `<text>`.
+    fonts: Deduplicator<Font>,
 }
 
 /// Contextual information for rendering.
@@ -293,6 +296,7 @@ impl<'a> SVGRenderer<'a> {
             conic_subgradients: Deduplicator::new('s'),
             tilings: Deduplicator::new('t'),
             tiling_refs: Deduplicator::new('p'),
+            fonts: Deduplicator::new('n'),
         }
     }
 
@@ -439,6 +443,7 @@ impl<'a> SVGRenderer<'a> {
         self.write_tilings(&mut svg);
         self.write_tiling_refs(&mut svg);
         self.write_glyph_defs(&mut svg);
+        self.write_font_faces(&mut svg);
     }
 
     /// Build the clip path definitions.
