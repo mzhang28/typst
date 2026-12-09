@@ -1,3 +1,5 @@
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use ecow::EcoString;
 use ttf_parser::GlyphId;
 use typst_library::layout::{Abs, Ratio, Size, Transform};
@@ -8,7 +10,7 @@ use typst_library::text::color::{
 use typst_library::visualize::{FillRule, Paint, RelativeTo};
 
 use crate::path::SvgPathBuilder;
-use crate::write::{SvgElem, SvgIdRef, SvgTransform};
+use crate::write::{SvgElem, SvgFormatter, SvgIdRef, SvgTransform, SvgWrite};
 use crate::{DedupId, SVGRenderer, State};
 
 /// Represents a glyph to be rendered.
@@ -32,6 +34,11 @@ impl SVGRenderer<'_> {
         state: &State,
         text: &TextItem,
     ) {
+        if can_render_native(text) {
+            self.render_native_text(svg, state, text);
+            return;
+        }
+
         let svg = &mut svg.elem("g");
 
         // Flip the transform since fonts use a Y-Up coordinate system.
@@ -50,6 +57,81 @@ impl SVGRenderer<'_> {
             x += glyph.x_advance.at(text.size);
             y += glyph.y_advance.at(text.size);
         }
+    }
+
+    /// Render a text item as a native `<text>` element with an embedded font.
+    ///
+    /// Typst's shaping stays authoritative: every character gets an explicit
+    /// position from Typst's layout, so the browser only rasterizes (with
+    /// proper text hinting and antialiasing) and never re-lays out the text.
+    fn render_native_text(&mut self, svg: &mut SvgElem, state: &State, text: &TextItem) {
+        let font = text.font.font().clone();
+        let family = self.fonts.insert_with(&font, || font.clone());
+
+        let mut xs = Vec::with_capacity(text.glyphs.len());
+        let mut ys = Vec::with_capacity(text.glyphs.len());
+        let (mut x, mut y) = (Abs::zero(), Abs::zero());
+        for glyph in &text.glyphs {
+            xs.push((x + glyph.x_offset.at(text.size)).to_pt());
+            // Typst's offsets are Y-up, SVG text is Y-down.
+            ys.push(-(y + glyph.y_offset.at(text.size)).to_pt());
+            x += glyph.x_advance.at(text.size);
+            y += glyph.y_advance.at(text.size);
+        }
+
+        let mut elem = svg.elem("text");
+        if !state.transform.is_identity() {
+            elem.attr("transform", SvgTransform(state.transform));
+        }
+        elem.attr_with("x", |f| f.push_nums(xs))
+            .attr_with("y", |f| f.push_nums(ys))
+            .attr("font-family", family)
+            .attr("font-size", text.size.to_pt())
+            .attr("xml:space", "preserve")
+            // The glyph choice and spacing are already baked in by Typst.
+            .attr(
+                "style",
+                "white-space:pre;font-kerning:none;font-variant-ligatures:none;\
+                 font-feature-settings:'kern' 0,'liga' 0,'clig' 0,'calt' 0",
+            );
+
+        self.write_fill(
+            &mut elem,
+            &text.fill,
+            FillRule::default(),
+            Ratio::one(),
+            Transform::identity(),
+        );
+        if let Some(stroke) = &text.stroke {
+            self.write_stroke(&mut elem, stroke, Ratio::one(), Transform::identity());
+        }
+
+        let content: String = text.glyphs.iter().map(|g| &text.text[g.range()]).collect();
+        elem.text(&content);
+    }
+
+    /// Write `@font-face` rules for all fonts used by native text.
+    pub(super) fn write_font_faces(&mut self, svg: &mut SvgElem) {
+        if self.fonts.is_empty() {
+            return;
+        }
+
+        let mut css = String::new();
+        for (id, font) in self.fonts.iter() {
+            let data = font.data().as_slice();
+            let mime = if data.starts_with(b"OTTO") { "font/otf" } else { "font/ttf" };
+            css.push_str("@font-face{font-family:");
+            let mut name = EcoString::new();
+            SvgFormatter::new(&mut name).push(id);
+            css.push_str(&name);
+            css.push_str(";src:url(data:");
+            css.push_str(mime);
+            css.push_str(";base64,");
+            css.push_str(&BASE64_STANDARD.encode(data));
+            css.push_str(");}");
+        }
+
+        svg.elem("defs").elem("style").text(&css);
     }
 
     fn render_glyph(
@@ -215,4 +297,41 @@ impl SVGRenderer<'_> {
         // produced from writing the glyph definitions.
         assert!(self.glyphs.is_empty());
     }
+}
+
+/// Whether a text item can be rendered as native `<text>` while staying
+/// faithful to Typst's layout.
+///
+/// This requires that every glyph is exactly the one the browser would pick
+/// for its character via the font's `cmap`. That rules out ligatures,
+/// contextual alternates, OpenType features like small caps, math variants and
+/// complex scripts, which all keep using the outline path.
+fn can_render_native(text: &TextItem) -> bool {
+    let font = text.font.font();
+    let data = font.data().as_slice();
+
+    // Data URLs can't select a face inside a collection.
+    if font.index() != 0 || data.starts_with(b"ttcf") {
+        return false;
+    }
+
+    // Variable font instances would need `font-variation-settings`.
+    if !text.font.variations().0.is_empty() {
+        return false;
+    }
+
+    // Gradients and tilings are positioned per glyph on the outline path.
+    let solid = |paint: &Paint| matches!(paint, Paint::Solid(_));
+    if !solid(&text.fill) || text.stroke.as_ref().is_some_and(|s| !solid(&s.paint)) {
+        return false;
+    }
+
+    text.glyphs.iter().all(|glyph| {
+        let mut chars = text.text[glyph.range()].chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+        let id = GlyphId(glyph.id);
+        !c.is_control()
+            && should_outline(&text.font, id)
+            && text.font.ttf().glyph_index(c) == Some(id)
+    })
 }

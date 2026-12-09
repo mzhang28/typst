@@ -41,6 +41,12 @@ impl<'a> SvgElem<'a> {
         self
     }
 
+    /// Write escaped text content.
+    pub fn text(&mut self, text: &str) -> &mut Self {
+        self.xml.write_text(text);
+        self
+    }
+
     pub fn with(&mut self, f: impl FnOnce(&mut Self)) -> &mut Self {
         f(self);
         self
