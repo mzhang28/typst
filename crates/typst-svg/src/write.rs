@@ -47,6 +47,13 @@ impl<'a> SvgElem<'a> {
         self
     }
 
+    /// Stop or resume indenting. Indentation inside an element with
+    /// `xml:space="preserve"` would be rendered as text.
+    pub fn preserve_whitespace(&mut self, preserve: bool) -> &mut Self {
+        self.xml.set_preserve_whitespaces(preserve);
+        self
+    }
+
     pub fn with(&mut self, f: impl FnOnce(&mut Self)) -> &mut Self {
         f(self);
         self

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use ecow::EcoString;
@@ -79,13 +81,36 @@ impl SVGRenderer<'_> {
             y += glyph.y_advance.at(text.size);
         }
 
+        // Each glyph is a single character (see `can_render_native`).
+        let chars: Vec<&str> =
+            text.glyphs.iter().map(|g| &text.text[g.range()]).collect();
+
+        // SVG 2 gives one `x`/`y` entry per code point, and Chromium does that.
+        // Firefox gives one per UTF-16 code unit, so a character outside the
+        // BMP, which is two code units, shifts every entry after it. A
+        // `<tspan>` that ends right after each such character keeps every
+        // entry before it on a one-unit character, where both readings agree.
+        let mut runs = Vec::new();
+        let mut start = 0;
+        for (i, c) in chars.iter().enumerate() {
+            if i + 1 == chars.len() || c.chars().any(|c| c.len_utf16() == 2) {
+                runs.push(start..i + 1);
+                start = i + 1;
+            }
+        }
+        let position = |elem: &mut SvgElem, run: Range<usize>| {
+            elem.attr_with("x", |f| f.push_nums(xs[run.clone()].iter().copied()))
+                .attr_with("y", |f| f.push_nums(ys[run].iter().copied()));
+        };
+
         let mut elem = svg.elem("text");
         if !state.transform.is_identity() {
             elem.attr("transform", SvgTransform(state.transform));
         }
-        elem.attr_with("x", |f| f.push_nums(xs))
-            .attr_with("y", |f| f.push_nums(ys))
-            .attr("font-family", family)
+        if runs.len() <= 1 {
+            position(&mut elem, 0..chars.len());
+        }
+        elem.attr("font-family", family)
             .attr("font-size", text.size.to_pt())
             .attr("xml:space", "preserve")
             // The glyph choice and spacing are already baked in by Typst.
@@ -106,8 +131,18 @@ impl SVGRenderer<'_> {
             self.write_stroke(&mut elem, stroke, Ratio::one(), Transform::identity());
         }
 
-        let content: String = text.glyphs.iter().map(|g| &text.text[g.range()]).collect();
-        elem.text(&content);
+        elem.preserve_whitespace(true);
+        if runs.len() <= 1 {
+            elem.text(&chars.concat());
+        } else {
+            for run in runs {
+                let mut tspan = elem.elem("tspan");
+                position(&mut tspan, run.clone());
+                tspan.text(&chars[run].concat());
+            }
+        }
+        drop(elem);
+        svg.preserve_whitespace(false);
     }
 
     /// Write `@font-face` rules for all fonts used by native text.
